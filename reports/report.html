@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Freight Rate Prediction: Validation Report</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  :root { --ink:#0a0a0b; --muted:#6c6c74; --line:#ececec; --bg2:#f6f6f4; --accent:#FF3B2E; }
+  * { box-sizing: border-box; }
+  body { font-family: "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink); font-size: 10.2pt; line-height: 1.5; margin: 0; }
+  h1 { font-family: "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 800; font-size: 25pt; letter-spacing: -0.02em; line-height: 1.1; margin: 0 0 6px; }
+  h2 { font-family: "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 750; font-size: 14pt; letter-spacing: -0.01em; margin: 22px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+  h3 { font-size: 10.5pt; margin: 14px 0 4px; }
+  p { margin: 0 0 8px; }
+  .lede { color: var(--muted); font-size: 11pt; margin-bottom: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0 6px; }
+  .kpi { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+  .kpi b { display: block; font-family: "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 17pt; font-weight: 800; letter-spacing: -0.02em; }
+  .kpi span { color: var(--muted); font-size: 8.5pt; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 9.2pt; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.04em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.final td { font-weight: 700; }
+  img { width: 100%; display: block; margin: 6px 0 4px; }
+  .cap { color: var(--muted); font-size: 8.6pt; margin-bottom: 10px; }
+  ul { margin: 0 0 8px; padding-left: 18px; }
+  li { margin-bottom: 3px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .note { border-left: 3px solid var(--accent); padding: 6px 10px; background: var(--bg2); border-radius: 0 10px 10px 0; margin: 8px 0; }
+  h2, h3 { break-after: avoid; } img, table, .note, .kpis, .split { break-inside: avoid; } .cap { break-before: avoid; }
+  code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 8.8pt; background: var(--bg2); padding: 0 3px; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Freight Rate Prediction</h1>
+<p class="lede">Machine Learning Engineer assessment. Validation design, data quality, model and the fixed December prediction chart.</p>
+
+<div class="kpis">
+  <div class="kpi"><b>1.74%</b><span>median absolute % error, temporal CV</span></div>
+  <div class="kpi"><b>2.13%</b><span>MAPE on non-corrupted labels</span></div>
+  <div class="kpi"><b>$101</b><span>MAE on all holdout loads</span></div>
+  <div class="kpi"><b>-25%</b><span>MAE vs. rate-per-mile baseline</span></div>
+</div>
+
+<h2>1. The problem and why the split is temporal</h2>
+<p>The labeled development data (<code>train_test.csv</code>, 48,000 loads) covers 1 January to 31 October 2025. The 12,000 loads that need final predictions (<code>validation.csv</code>) are dated 1 November to 31 December 2025. The task is therefore a forecast: the model is trained on the past and scored on two later months it has never seen.</p>
+<p>A random train/test split would overstate quality here. The data has strong calendar structure (section 3), and a random split puts loads from the same days and weeks on both sides, so the model would be graded on interpolation it will not get to do in November and December. I validate with a <b>rolling-origin temporal split</b> that copies the shape of the real task: train on everything before a cutoff, test on the next two months.</p>
+
+<table>
+  <tr><th>Fold</th><th>Train</th><th>Holdout</th><th class="num">Holdout loads</th><th>What it tests</th></tr>
+  <tr><td>A</td><td>Jan to Jun</td><td>Jul to Aug</td><td class="num">9,671</td><td>a new quarter whose level is unseen, plus a month with an unusual short-haul premium</td></tr>
+  <tr><td>B</td><td>Jan to Aug</td><td>Sep to Oct</td><td class="num">9,523</td><td>the last month of a quarter (quarter-end ramp) and the first month of an unseen quarter, the same calendar shape as Nov to Dec</td></tr>
+</table>
+<p>Everything learned from labels is fitted inside the training window of each fold: outlier screening, city and lane encodings and the model itself. Inside the training window, target encodings for the training rows are computed out-of-fold (5 random folds), so a load never sees its own label. After model selection the final model is refit on all 48,000 loads with the same settings. A fold trained on January to March only (holdout April to May) was also checked and rejected as unrepresentative: market index rose above anything in that window, and tree models cannot extrapolate past their training range. For November and December the market index (0.72 to 1.10) stays well inside the training range (0.68 to 1.47).</p>
+
+<h2>2. Data quality issues and fixes</h2>
+<table>
+  <tr><th>Issue</th><th class="num">Train</th><th class="num">Validation</th><th>Fix</th></tr>
+  <tr><td>Negative weight (absolute values follow the normal weight distribution, so it is a sign error)</td><td class="num">292</td><td class="num">145</td><td>absolute value</td></tr>
+  <tr><td>Missing weight</td><td class="num">300</td><td class="num">165</td><td>kept missing; LightGBM learns a default direction</td></tr>
+  <tr><td>Missing market index</td><td class="num">374</td><td class="num">249</td><td>filled with the mean market index of the same day (per-load spread around the daily mean is only 0.025)</td></tr>
+  <tr><td>Corrupted labels: posted rate 0.2x to 0.4x or 2.5x to 5x the expected value</td><td class="num">677 (1.4%)</td><td class="num">unknown</td><td>screened out with out-of-fold residuals (|log ratio| &gt; 0.35); L1 loss on log rate</td></tr>
+  <tr><td>Coordinates are jittered (for example Oklahoma City at latitude 31.9, Philadelphia at longitude -73.0) and distances are floored at 70 miles</td><td class="num">all</td><td class="num">all</td><td>use the given distance; location enters through city names, not raw coordinates</td></tr>
+  <tr><td>Cities present only in the validation set: Allentown, Charlotte, Chicago, Jackson, Knoxville, Laredo, Norfolk, San Diego</td><td class="num">0</td><td class="num">1,447 loads</td><td>city encoding backs off to state, then census division</td></tr>
+</table>
+<img src="figures/label_outliers.png" alt="">
+<p class="cap">Out-of-fold ratio of posted rate to the expected rate. The body is narrow (typical error a few percent); the 1.4% tails at 0.2x to 0.4x and 2.5x to 5x are not explained by any feature and look like data-entry errors.</p>
+
+<h2>3. Key findings from exploration</h2>
+<ul>
+  <li><b>Distance drives the rate</b> (correlation 0.91 with posted rate). Rate per mile falls from about $2.5 on short hauls to $1.9 on hauls over 1,800 miles. Reefer costs about 12% more than Dry Van, Flatbed about 8% more.</li>
+  <li><b>Quarter-end ramp.</b> In the last 25 to 30 days of every quarter rates rise steadily and drop back when the next quarter starts. The ramp is about 1.3% for Dry Van, 1.7% for Reefer and 2.2% for Flatbed, and is larger on long hauls.</li>
+  <li><b>Quarterly level steps.</b> Each new quarter starts at a higher level (about +1 to +2% per quarter). Within a quarter, apart from the ramp, the level is flat.</li>
+  <li><b>Market index</b> has a strong 7-day cycle around a slow trend with level shifts. Its effect on the rate is moderate (about 0.14 elasticity), so it adds a small weekly wave to predictions.</li>
+  <li><b>Location.</b> Pickup and delivery city effects are stable over time (first-half vs second-half correlation 0.99) and regional: Texas, Oklahoma and Louisiana are about 1.5% above average, upstate New York, Michigan and Ohio about 2% below. Lane-level effects exist beyond the two city effects (correlation 0.51 between halves).</li>
+  <li><b>Quote signal</b> carries information in interaction with distance and is the second most important feature by gain. Weight has a small positive effect.</li>
+</ul>
+<img src="figures/quarter_end_ramp.png" alt="">
+<p class="cap">Residuals of a model without date features. Left: ramps into each quarter end (dashed lines) and level steps. Right: the ramp by equipment, averaged over Q1 to Q3.</p>
+<img src="figures/city_effects.png" alt="">
+<p class="cap">Pickup city effects after controlling for distance, equipment, weight, market index and quote signal.</p>
+
+<h2>4. Model</h2>
+<div class="split">
+<div>
+<h3>Features</h3>
+<ul>
+  <li>log distance, equipment, weight, market index, quote signal</li>
+  <li>quarter, days to quarter end</li>
+  <li>pickup, delivery and lane encodings: shrunk mean residual of a location-free model; cities back off to state and census division, lanes to zero</li>
+</ul>
+<h3>Training</h3>
+<ul>
+  <li>target <code>log(posted_rate)</code>, L1 loss, so predictions are a median and robust to corrupted labels</li>
+  <li>LightGBM, 15 leaves, 2,500 trees, learning rate 0.02, row subsampling 0.8</li>
+  <li>outliers removed using residuals of a 5-fold out-of-fold base model</li>
+</ul>
+</div>
+<div>
+<h3>Why this model</h3>
+<p>Gradient-boosted trees handle the nonlinear distance curve, equipment-specific effects and missing values without manual transforms, and they were clearly better than the rate-per-mile baseline. A log-linear model on the load features left a residual spread of about 3.8% even in-sample, against 2.1% out-of-time here.</p>
+<p>The final prediction averages two structures. A <b>free</b> model can use any interaction. A <b>seasonal</b> model lets the quarter-end ramp interact only with equipment and distance. December is a quarter end whose quarter is seen only through October, so a free model has no data for that combination and flattened the December ramp to less than half its size. The constrained model carries the ramp over by construction. The blend matches the free model on cross-validation (2.13% vs 2.11%) and gives a December ramp that matches the size observed in earlier quarters.</p>
+</div>
+</div>
+
+<h2>5. Validation results</h2>
+<table>
+  <tr><th>Model</th><th class="num">MAE, $</th><th class="num">MAPE</th><th class="num">Median APE</th><th class="num">Clean MAPE</th><th class="num">Fold A clean</th><th class="num">Fold B clean</th></tr>
+  <tr><td>Rate-per-mile baseline (equipment x distance decile)</td><td class="num">134.8</td><td class="num">6.11%</td><td class="num">3.19%</td><td class="num">3.74%</td><td class="num">3.80%</td><td class="num">3.68%</td></tr>
+  <tr><td>LightGBM, load features</td><td class="num">129.8</td><td class="num">5.78%</td><td class="num">2.56%</td><td class="num">3.47%</td><td class="num">3.97%</td><td class="num">2.96%</td></tr>
+  <tr><td>+ calendar features</td><td class="num">111.9</td><td class="num">5.07%</td><td class="num">1.99%</td><td class="num">2.72%</td><td class="num">3.25%</td><td class="num">2.19%</td></tr>
+  <tr><td>+ location encodings, free structure</td><td class="num">101.0</td><td class="num">4.47%</td><td class="num">1.73%</td><td class="num">2.11%</td><td class="num">2.38%</td><td class="num">1.85%</td></tr>
+  <tr class="final"><td>+ location encodings, blend (final)</td><td class="num">101.3</td><td class="num">4.49%</td><td class="num">1.74%</td><td class="num">2.13%</td><td class="num">2.31%</td><td class="num">1.94%</td></tr>
+</table>
+<p class="cap">Means over the two temporal holdouts. Clean MAPE excludes holdout rows whose label differs from the prediction by more than a factor of 1.5 (1.4% of rows, the same share as the corrupted labels found in training). RMSE is about $627 for every model because it is dominated by those corrupted labels.</p>
+<div class="note">Remaining bias: in both folds the model under-predicts by about 1.2% because each holdout starts a quarter whose level step was not yet observed. In the final setting this risk is smaller: the Q4 level is learned from October, and November and December belong to the same quarter.</div>
+
+<h2>6. Fixed December prediction chart</h2>
+<img src="../scorer_results/candidate_december.png" alt="">
+<p class="cap">Produced by the provided <code>score.py</code> from <code>data/december_chart_inputs.csv</code>.</p>
+<p>The December inputs fix the lane, distance, equipment and weight but do not include market index or quote signal. Market index is set to the mean market index of each December day in <code>validation.csv</code> (a feature, not a label, so there is no leakage). Quote signal is set to its validation median (2.05). The curve shows two effects the model learned:</p>
+<ul>
+  <li>a weekly wave of about ±1% that follows the 7-day cycle of the market index;</li>
+  <li>a rise of about 2% over the month into the 31 December quarter and year end, in line with the Dry Van short-haul ramp in Q1 to Q3.</li>
+</ul>
+<p>The level (about $825 to $860) is consistent with the Dry Van loads on this lane in October ($796 to $864).</p>
+
+<h2>7. Limitations and next steps</h2>
+<ul>
+  <li>Year-end holidays never appear in training, so any extra Christmas or New Year effect cannot be learned.</li>
+  <li>August showed a short-haul premium that does not repeat in other months; with one year of data it cannot be attributed to seasonality.</li>
+  <li>Level steps between quarters are learned as levels, not as a trend, so the model will not anticipate the next quarter's level.</li>
+  <li>With more history: add year-over-year seasonality, quantile models for price ranges, and monitoring of the label corruption rate.</li>
+</ul>
+
+</body>
+</html>

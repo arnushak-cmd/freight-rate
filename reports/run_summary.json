@@ -1,0 +1,29 @@
+{
+  "train_rows": 48000,
+  "label_outliers_excluded": 677,
+  "negative_weights_fixed": 292,
+  "missing_weight": 300,
+  "missing_market_index_imputed": 374,
+  "validation_unseen_cities": [
+    "Allentown",
+    "Charlotte",
+    "Chicago",
+    "Jackson",
+    "Knoxville",
+    "Laredo",
+    "Norfolk",
+    "San Diego"
+  ],
+  "features": [
+    "log_distance",
+    "equipment_code",
+    "weight",
+    "market_index",
+    "quote_signal",
+    "quarter",
+    "days_to_quarter_end",
+    "te_pickup",
+    "te_delivery",
+    "te_lane"
+  ]
+}
